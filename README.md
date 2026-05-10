@@ -58,6 +58,7 @@ The GTM Toolkit bridges the gap between the standard GTM interface and advanced 
  - Button to switch X axis to either version number or publish date in Stats graph
  - Add graph to show when modifications/deletions/additions took place on Stats page
  - Make "Open in GTM" button open to default workspace for the container.
+ - Show tooltip on graph while hovering over data points.
 
 
 ### Bigger Features
@@ -66,3 +67,4 @@ The GTM Toolkit bridges the gap between the standard GTM interface and advanced 
  - Clicking on component in row or id listed in column opens the component modal to right (like in GTM UI)
  - This component modal will allow to view full history of component, clicking each different version and observing the JSON change for the element.
  - Table usability features like sorting, filtering, searching.
+ - Show tooltip of component if ID hovered over in component table.
