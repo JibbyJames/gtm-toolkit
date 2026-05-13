@@ -49,17 +49,6 @@ The GTM Toolkit bridges the gap between the standard GTM interface and advanced 
 
 ## TODO
 
- - Move Logout & Wipe Data Buttons to Settings modal. Keep this button fixed to top right
- - Move account id and GTM ID underneath GTM Container Name
- - For long tables ensure scroll is in table only and fix header.
- - Ensure table width does not exceed page width.
- - Show container list for adding in a better format.
- - Have copy to clipboard button before link to GTM version page.
- - Button to switch X axis to either version number or publish date in Stats graph
- - Add graph to show when modifications/deletions/additions took place on Stats page
- - Make "Open in GTM" button open to default workspace for the container.
- - Show tooltip on graph while hovering over data points.
-
 
 ### Bigger Features
 
@@ -68,3 +57,5 @@ The GTM Toolkit bridges the gap between the standard GTM interface and advanced 
  - This component modal will allow to view full history of component, clicking each different version and observing the JSON change for the element.
  - Table usability features like sorting, filtering, searching.
  - Show tooltip of component if ID hovered over in component table.
+ - Add graph to show when modifications/deletions/additions took place on Stats page
+ - Show modifications/deletions/additions in the Version History table as well, with a bar graph aide in the cell if possible.

@@ -62,6 +62,7 @@ async function dbPut(storeName, value) {
 let addedContainers = [];
 let currentContainer = null;
 let currentChart = null;
+let currentChartData = null;
 
 // Lookups
 const variableTypeLookup = {
@@ -148,15 +149,18 @@ async function loadAvailableContainers() {
         if (data.containers.length === 0) {
             list.innerHTML = '<div class="empty-state">No containers found on this account.</div>';
         } else {
+            data.containers.sort((a, b) => a.name.localeCompare(b.name));
             data.containers.forEach(c => {
                 const isAdded = addedContainers.some(ac => ac.containerId === c.containerId);
                 const card = document.createElement('div');
                 card.className = 'card';
                 card.innerHTML = `
-                    <h3>${c.name}</h3>
-                    <p>Account: ${c.accountId} | ID: ${c.publicId}</p>
-                    <div style="margin-top: auto; padding-top: 12px;">
-                        <button class="${isAdded ? 'secondary' : ''}" style="width: 100%;" 
+                    <div>
+                        <h3>${c.name}</h3>
+                        <p>Account: ${c.accountId} | ID: ${c.publicId}</p>
+                    </div>
+                    <div>
+                        <button class="${isAdded ? 'secondary' : ''}" style="width: auto;" 
                             ${isAdded ? 'disabled' : `onclick='addToWorkspace(${JSON.stringify(c)})'`}>
                             ${isAdded ? 'Added' : 'Add to Workspace'}
                         </button>
@@ -191,9 +195,10 @@ async function selectContainer(containerId) {
 
     document.getElementById('detail-title').textContent = currentContainer.name;
     document.getElementById('detail-subtitle').textContent = `Account: ${currentContainer.accountId} | ${currentContainer.publicId}`;
-    const gtmUrl = `https://tagmanager.google.com/#/versions/accounts/${currentContainer.accountId}/containers/${currentContainer.containerId}/versions`;
+    const gtmUrl = `https://tagmanager.google.com/#/container/accounts/${currentContainer.accountId}/containers/${currentContainer.containerId}/workspaces`;
     document.getElementById('gtm-link').href = gtmUrl;
-    document.getElementById('gtm-instruction-link').href = gtmUrl;
+    const gtmVersionsUrl = `https://tagmanager.google.com/#/versions/accounts/${currentContainer.accountId}/containers/${currentContainer.containerId}/versions`;
+    document.getElementById('gtm-instruction-link').href = gtmVersionsUrl;
 
     switchPrimaryTab('history');
     await loadProcessedData();
@@ -461,6 +466,7 @@ async function processVersions() {
         statsData.push({
             version: vNum,
             name: vName,
+            date: dateLookup[vNum] ? dateLookup[vNum].published : 'Unknown Date',
             tagsCount: (vData.tag || []).length,
             variablesCount: (vData.variable || []).length,
             triggersCount: (vData.trigger || []).length
@@ -568,6 +574,7 @@ async function loadProcessedData() {
     renderHistoryTable(historyStats, parsedDates);
     
     if (data) {
+        data.parsedDates = parsedDates; // Add parsedDates to data for chart rendering
         renderTagsTable(Object.values(data.allTvts.tag), data.latestTags);
         renderVariablesTable(Object.values(data.allTvts.variable), data.latestVariables);
         renderTriggersTable(Object.values(data.allTvts.trigger), data.latestTriggers);
@@ -633,12 +640,12 @@ function renderTagsTable(allTags, latestTags) {
             <td>${t.id}</td>
             <td>${t.name}</td>
             <td><span style="padding: 4px 8px; border-radius: 4px; background: rgba(255,255,255,0.1); font-size: 0.85rem;">${t.type}</span></td>
-            <td>${rels ? `[${rels.firingTriggers.join(',')}] (${rels.firingTriggers.length})` : '-'}</td>
-            <td>${rels ? `[${rels.blockingTriggers.join(',')}] (${rels.blockingTriggers.length})` : '-'}</td>
-            <td>${rels ? `[${rels.variables.join(',')}]` : '-'}</td>
+            <td>${rels ? `[${rels.firingTriggers.join(', ')}] (${rels.firingTriggers.length})` : '-'}</td>
+            <td>${rels ? `[${rels.blockingTriggers.join(', ')}] (${rels.blockingTriggers.length})` : '-'}</td>
+            <td>${rels ? `[${rels.variables.join(', ')}]` : '-'}</td>
             <td>v${t.createdVersion || '?'} ${t.createdDate ? '<br><small>'+t.createdDate+'</small>' : ''}</td>
             <td>v${t.lastModifiedVersion || '?'} ${t.lastModifiedDate ? '<br><small>'+t.lastModifiedDate+'</small>' : ''}</td>
-            <td>[${(t.modifiedVersionHistory || []).join(',')}]</td>
+            <td>[${(t.modifiedVersionHistory || []).join(', ')}]</td>
             <td>${t.deletedVersion ? 'v'+t.deletedVersion + '<br><small>'+t.deletedDate+'</small>' : '-'}</td>
         `;
         tbody.appendChild(tr);
@@ -661,13 +668,13 @@ function renderVariablesTable(allVariables, latestVariables) {
             <td>${v.id}</td>
             <td>${v.name}</td>
             <td><span style="padding: 4px 8px; border-radius: 4px; background: rgba(255,255,255,0.1); font-size: 0.85rem;">${v.type}</span></td>
-            <td>${rels ? `[${rels.usedByTags.join(',')}] (${rels.usedByTags.length})` : '-'}</td>
-            <td>${rels ? `[${rels.usedByTriggers.join(',')}] (${rels.usedByTriggers.length})` : '-'}</td>
-            <td>${rels ? `[${rels.usedByVariables.join(',')}] (${rels.usedByVariables.length})` : '-'}</td>
-            <td>${rels ? `[${rels.usesVariables.join(',')}] (${rels.usesVariables.length})` : '-'}</td>
+            <td>${rels ? `[${rels.usedByTags.join(', ')}] (${rels.usedByTags.length})` : '-'}</td>
+            <td>${rels ? `[${rels.usedByTriggers.join(', ')}] (${rels.usedByTriggers.length})` : '-'}</td>
+            <td>${rels ? `[${rels.usedByVariables.join(', ')}] (${rels.usedByVariables.length})` : '-'}</td>
+            <td>${rels ? `[${rels.usesVariables.join(', ')}] (${rels.usesVariables.length})` : '-'}</td>
             <td>v${v.createdVersion || '?'} ${v.createdDate ? '<br><small>'+v.createdDate+'</small>' : ''}</td>
             <td>v${v.lastModifiedVersion || '?'} ${v.lastModifiedDate ? '<br><small>'+v.lastModifiedDate+'</small>' : ''}</td>
-            <td>[${(v.modifiedVersionHistory || []).join(',')}]</td>
+            <td>[${(v.modifiedVersionHistory || []).join(', ')}]</td>
             <td>${v.deletedVersion ? 'v'+v.deletedVersion + '<br><small>'+v.deletedDate+'</small>' : '-'}</td>
         `;
         tbody.appendChild(tr);
@@ -690,12 +697,12 @@ function renderTriggersTable(allTriggers, latestTriggers) {
             <td>${t.id}</td>
             <td>${t.name}</td>
             <td><span style="padding: 4px 8px; border-radius: 4px; background: rgba(255,255,255,0.1); font-size: 0.85rem;">${t.type}</span></td>
-            <td>${rels ? `[${rels.firesTags.join(',')}] (${rels.firesTags.length})` : '-'}</td>
-            <td>${rels ? `[${rels.blocksTags.join(',')}] (${rels.blocksTags.length})` : '-'}</td>
-            <td>${rels ? `[${rels.variables.join(',')}]` : '-'}</td>
+            <td>${rels ? `[${rels.firesTags.join(', ')}] (${rels.firesTags.length})` : '-'}</td>
+            <td>${rels ? `[${rels.blocksTags.join(', ')}] (${rels.blocksTags.length})` : '-'}</td>
+            <td>${rels ? `[${rels.variables.join(', ')}]` : '-'}</td>
             <td>v${t.createdVersion || '?'} ${t.createdDate ? '<br><small>'+t.createdDate+'</small>' : ''}</td>
             <td>v${t.lastModifiedVersion || '?'} ${t.lastModifiedDate ? '<br><small>'+t.lastModifiedDate+'</small>' : ''}</td>
-            <td>[${(t.modifiedVersionHistory || []).join(',')}]</td>
+            <td>[${(t.modifiedVersionHistory || []).join(', ')}]</td>
             <td>${t.deletedVersion ? 'v'+t.deletedVersion + '<br><small>'+t.deletedDate+'</small>' : '-'}</td>
         `;
         tbody.appendChild(tr);
@@ -724,50 +731,68 @@ function renderStats(data) {
     tbody.innerHTML += statsRow('Triggers', data.latestTriggers.length, utilizedTriggers);
 
     // Chart
+    currentChartData = data;
+    renderChart();
+}
+
+function renderChart() {
+    if (!currentChartData) return;
+    const data = currentChartData;
+    
+    const parsedDates = data.parsedDates || [];
+    const dateLookup = {};
+    parsedDates.forEach(d => {
+        dateLookup[d.Version] = d.Published_Date;
+    });
+    
     const ctx = document.getElementById('statsChart').getContext('2d');
     if (currentChart) {
         currentChart.destroy();
     }
     
-    const labels = data.historyStats.map(s => 'v' + s.version);
-    const tagsData = data.historyStats.map(s => s.tagsCount);
-    const variablesData = data.historyStats.map(s => s.variablesCount);
-    const triggersData = data.historyStats.map(s => s.triggersCount);
-
+    const sortedStats = [...data.historyStats].sort((a,b) => parseInt(a.version) - parseInt(b.version));
+    
+    const labels = sortedStats.map(s => 'v' + s.version);
+    const tagsData = sortedStats.map(s => s.tagsCount);
+    const variablesData = sortedStats.map(s => s.variablesCount);
+    const triggersData = sortedStats.map(s => s.triggersCount);
+    
+    const datasets = [
+        { label: 'Tags', data: tagsData, borderColor: '#3b82f6', backgroundColor: 'rgba(59, 130, 246, 0.1)', fill: true, tension: 0.4 },
+        { label: 'Variables', data: variablesData, borderColor: '#10b981', backgroundColor: 'rgba(16, 185, 129, 0.1)', fill: true, tension: 0.4 },
+        { label: 'Triggers', data: triggersData, borderColor: '#f59e0b', backgroundColor: 'rgba(245, 158, 11, 0.1)', fill: true, tension: 0.4 }
+    ];
+    
     currentChart = new Chart(ctx, {
         type: 'line',
-        data: {
-            labels: labels,
-            datasets: [
-                {
-                    label: 'Tags',
-                    data: tagsData,
-                    borderColor: '#3b82f6',
-                    backgroundColor: 'rgba(59, 130, 246, 0.1)',
-                    fill: true,
-                    tension: 0.4
-                },
-                {
-                    label: 'Variables',
-                    data: variablesData,
-                    borderColor: '#10b981',
-                    backgroundColor: 'rgba(16, 185, 129, 0.1)',
-                    fill: true,
-                    tension: 0.4
-                },
-                {
-                    label: 'Triggers',
-                    data: triggersData,
-                    borderColor: '#f59e0b',
-                    backgroundColor: 'rgba(245, 158, 11, 0.1)',
-                    fill: true,
-                    tension: 0.4
-                }
-            ]
-        },
+        data: { labels: labels, datasets: datasets },
         options: {
             responsive: true,
             maintainAspectRatio: false,
+            interaction: {
+                mode: 'index',
+                intersect: false,
+            },
+            plugins: {
+                tooltip: {
+                    enabled: true,
+                    position: 'nearest',
+                    callbacks: {
+                        afterTitle: function(context) {
+                            if (context && context.length > 0) {
+                                const idx = context[0].dataIndex;
+                                const s = sortedStats[idx];
+                                let dateVal = s.date;
+                                if (!dateVal || dateVal === 'Unknown Date') {
+                                    dateVal = dateLookup[s.version] || 'Unknown Date';
+                                }
+                                return dateVal !== 'Unknown Date' ? `Published: ${dateVal}` : 'Published: Unknown Date';
+                            }
+                            return '';
+                        }
+                    }
+                }
+            },
             scales: {
                 y: { beginAtZero: true },
                 x: { grid: { display: false } }
@@ -775,3 +800,4 @@ function renderStats(data) {
         }
     });
 }
+
