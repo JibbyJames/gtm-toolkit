@@ -403,16 +403,105 @@ async function processVersions() {
         const vNum = v.versionId;
         const vName = vData.name || '';
         
+        // 1. Calculate current state relationships for this version
+        const variableIdsByName = {};
+        let currentVariables = {};
+        let currentTriggers = {};
+        let currentTags = {};
+
+        (vData.variable || []).forEach(va => {
+            variableIdsByName[va.name] = va.variableId;
+            currentVariables[va.variableId] = {
+                id: va.variableId,
+                name: va.name,
+                type: variableTypeLookup[va.type] || va.type,
+                usedByTags: [],
+                usedByTriggers: [],
+                usedByVariables: [],
+                usesVariables: getVariableReferences(JSON.stringify(va), variableIdsByName).map(vId => ({ id: vId, name: vData.variable.find(v=>v.variableId===vId)?.name || 'Unknown' })),
+                apiContent: va
+            };
+        });
+
+        (vData.trigger || []).forEach(tr => {
+            currentTriggers[tr.triggerId] = {
+                id: tr.triggerId,
+                name: tr.name,
+                type: tr.type,
+                firesTags: [],
+                blocksTags: [],
+                variables: getVariableReferences(JSON.stringify(tr), variableIdsByName).map(vId => ({ id: vId, name: currentVariables[vId] ? currentVariables[vId].name : 'Unknown' })),
+                apiContent: tr
+            };
+        });
+
+        (vData.tag || []).forEach(ta => {
+            const firingTriggers = ta.firingTriggerId || [];
+            const blockingTriggers = ta.blockingTriggerId || [];
+            
+            firingTriggers.forEach(ft => {
+                if(currentTriggers[ft] && !currentTriggers[ft].firesTags.some(t => t.id === ta.tagId)) {
+                    currentTriggers[ft].firesTags.push({ id: ta.tagId, name: ta.name });
+                }
+            });
+            blockingTriggers.forEach(bt => {
+                if(currentTriggers[bt] && !currentTriggers[bt].blocksTags.some(t => t.id === ta.tagId)) {
+                    currentTriggers[bt].blocksTags.push({ id: ta.tagId, name: ta.name });
+                }
+            });
+
+            currentTags[ta.tagId] = {
+                id: ta.tagId,
+                name: ta.name,
+                type: tagTypeLookup[ta.type] || ta.type,
+                firingTriggers: firingTriggers.map(ft => ({ id: ft, name: currentTriggers[ft] ? currentTriggers[ft].name : 'Unknown' })),
+                blockingTriggers: blockingTriggers.map(bt => ({ id: bt, name: currentTriggers[bt] ? currentTriggers[bt].name : 'Unknown' })),
+                variables: getVariableReferences(JSON.stringify(ta), variableIdsByName).map(vId => ({ id: vId, name: currentVariables[vId] ? currentVariables[vId].name : 'Unknown' })),
+                apiContent: ta
+            };
+        });
+        
+        // Calculate Variable references array
+        Object.values(currentTags).forEach(ta => {
+            ta.variables.forEach(v => {
+                if(currentVariables[v.id] && !currentVariables[v.id].usedByTags.some(t => t.id === ta.id)) {
+                    currentVariables[v.id].usedByTags.push({ id: ta.id, name: ta.name });
+                }
+            });
+        });
+        Object.values(currentTriggers).forEach(tr => {
+            tr.variables.forEach(v => {
+                if(currentVariables[v.id] && !currentVariables[v.id].usedByTriggers.some(t => t.id === tr.id)) {
+                    currentVariables[v.id].usedByTriggers.push({ id: tr.id, name: tr.name });
+                }
+            });
+        });
+        Object.values(currentVariables).forEach(va => {
+            va.usesVariables.forEach(v => {
+                if(currentVariables[v.id] && !currentVariables[v.id].usedByVariables.some(t => t.id === va.id)) {
+                    currentVariables[v.id].usedByVariables.push({ id: va.id, name: va.name });
+                }
+            });
+        });
+        
+        if (v === versions[versions.length-1]) {
+            latestVariables = currentVariables;
+            latestTriggers = currentTriggers;
+            latestTags = currentTags;
+        }
+
+        // 2. Track Modifications
         const types = [
-            { apiName: 'tag', idField: 'tagId', list: vData.tag || [] },
-            { apiName: 'variable', idField: 'variableId', list: vData.variable || [] },
-            { apiName: 'trigger', idField: 'triggerId', list: vData.trigger || [] }
+            { apiName: 'tag', idField: 'tagId', list: vData.tag || [], currentMap: currentTags },
+            { apiName: 'variable', idField: 'variableId', list: vData.variable || [], currentMap: currentVariables },
+            { apiName: 'trigger', idField: 'triggerId', list: vData.trigger || [], currentMap: currentTriggers }
         ];
         
         for (let typeObj of types) {
             const name = typeObj.apiName;
             const id = typeObj.idField;
             const items = typeObj.list;
+            const currentMap = typeObj.currentMap;
             const currentVersionIds = [];
 
             for (let item of items) {
@@ -428,6 +517,7 @@ async function processVersions() {
                         if (!allTvts[name][itemId].modifiedVersionHistory.includes(vNum)) {
                             allTvts[name][itemId].modifiedVersionHistory.push(vNum);
                         }
+                        allTvts[name][itemId].versionSnapshots[vNum] = currentMap[itemId];
                     }
                 } else {
                     allTvts[name][itemId] = {
@@ -441,7 +531,10 @@ async function processVersions() {
                         lastModifiedDate: dateLookup[vNum] ? dateLookup[vNum].published : '',
                         modifiedVersionHistory: [vNum],
                         deletedVersion: null,
-                        deletedDate: null
+                        deletedDate: null,
+                        versionSnapshots: {
+                            [vNum]: currentMap[itemId]
+                        }
                     };
                 }
             }
@@ -458,6 +551,7 @@ async function processVersions() {
                 if (!item.modifiedVersionHistory.includes(vNum)) {
                     item.modifiedVersionHistory.push(vNum);
                 }
+                item.versionSnapshots[vNum] = { deleted: true, name: item.name };
             }
 
             activeTvts[name] = currentVersionIds;
@@ -472,75 +566,7 @@ async function processVersions() {
             triggersCount: (vData.trigger || []).length
         });
         
-        // Always take the latest version's items to build relationship map
-        if (v === versions[versions.length-1]) {
-            const variableIdsByName = {};
-            (vData.variable || []).forEach(va => {
-                variableIdsByName[va.name] = va.variableId;
-                latestVariables[va.variableId] = {
-                    id: va.variableId,
-                    name: va.name,
-                    type: variableTypeLookup[va.type] || va.type,
-                    usedByTags: [],
-                    usedByTriggers: [],
-                    usedByVariables: [],
-                    usesVariables: getVariableReferences(JSON.stringify(va), variableIdsByName)
-                };
-            });
-
-            (vData.trigger || []).forEach(tr => {
-                latestTriggers[tr.triggerId] = {
-                    id: tr.triggerId,
-                    name: tr.name,
-                    type: tr.type,
-                    firesTags: [],
-                    blocksTags: [],
-                    variables: getVariableReferences(JSON.stringify(tr), variableIdsByName)
-                };
-            });
-
-            (vData.tag || []).forEach(ta => {
-                const firingTriggers = ta.firingTriggerId || [];
-                const blockingTriggers = ta.blockingTriggerId || [];
-                
-                firingTriggers.forEach(ft => {
-                    if(latestTriggers[ft] && !latestTriggers[ft].firesTags.includes(ta.tagId)) {
-                        latestTriggers[ft].firesTags.push(ta.tagId);
-                    }
-                });
-                blockingTriggers.forEach(bt => {
-                    if(latestTriggers[bt] && !latestTriggers[bt].blocksTags.includes(ta.tagId)) {
-                        latestTriggers[bt].blocksTags.push(ta.tagId);
-                    }
-                });
-
-                latestTags[ta.tagId] = {
-                    id: ta.tagId,
-                    name: ta.name,
-                    type: tagTypeLookup[ta.type] || ta.type,
-                    firingTriggers: firingTriggers,
-                    blockingTriggers: blockingTriggers,
-                    variables: getVariableReferences(JSON.stringify(ta), variableIdsByName)
-                };
-            });
-            
-            // Calculate Variable references array
-            Object.values(latestTags).forEach(ta => {
-                ta.variables.forEach(vId => {
-                    if(latestVariables[vId] && !latestVariables[vId].usedByTags.includes(ta.id)) latestVariables[vId].usedByTags.push(ta.id);
-                });
-            });
-            Object.values(latestTriggers).forEach(tr => {
-                tr.variables.forEach(vId => {
-                    if(latestVariables[vId] && !latestVariables[vId].usedByTriggers.includes(tr.id)) latestVariables[vId].usedByTriggers.push(tr.id);
-                });
-            });
-            Object.values(latestVariables).forEach(va => {
-                va.usesVariables.forEach(vId => {
-                    if(latestVariables[vId] && !latestVariables[vId].usedByVariables.includes(va.id)) latestVariables[vId].usedByVariables.push(va.id);
-                });
-            });
-        }
+        // The relationship logic was moved to process all versions.
     }
 
     const processed = {
@@ -640,14 +666,16 @@ function renderTagsTable(allTags, latestTags) {
             <td>${t.id}</td>
             <td>${t.name}</td>
             <td><span style="padding: 4px 8px; border-radius: 4px; background: rgba(255,255,255,0.1); font-size: 0.85rem;">${t.type}</span></td>
-            <td>${rels ? `[${rels.firingTriggers.join(', ')}] (${rels.firingTriggers.length})` : '-'}</td>
-            <td>${rels ? `[${rels.blockingTriggers.join(', ')}] (${rels.blockingTriggers.length})` : '-'}</td>
-            <td>${rels ? `[${rels.variables.join(', ')}]` : '-'}</td>
+            <td>${rels ? `[${rels.firingTriggers.map(x=>x.id).join(', ')}] (${rels.firingTriggers.length})` : '-'}</td>
+            <td>${rels ? `[${rels.blockingTriggers.map(x=>x.id).join(', ')}] (${rels.blockingTriggers.length})` : '-'}</td>
+            <td>${rels ? `[${rels.variables.map(x=>x.id).join(', ')}]` : '-'}</td>
             <td>v${t.createdVersion || '?'} ${t.createdDate ? '<br><small>'+t.createdDate+'</small>' : ''}</td>
             <td>v${t.lastModifiedVersion || '?'} ${t.lastModifiedDate ? '<br><small>'+t.lastModifiedDate+'</small>' : ''}</td>
             <td>[${(t.modifiedVersionHistory || []).join(', ')}]</td>
             <td>${t.deletedVersion ? 'v'+t.deletedVersion + '<br><small>'+t.deletedDate+'</small>' : '-'}</td>
         `;
+        tr.style.cursor = 'pointer';
+        tr.onclick = () => openComponentPanel('tag', t);
         tbody.appendChild(tr);
     });
 }
@@ -668,15 +696,17 @@ function renderVariablesTable(allVariables, latestVariables) {
             <td>${v.id}</td>
             <td>${v.name}</td>
             <td><span style="padding: 4px 8px; border-radius: 4px; background: rgba(255,255,255,0.1); font-size: 0.85rem;">${v.type}</span></td>
-            <td>${rels ? `[${rels.usedByTags.join(', ')}] (${rels.usedByTags.length})` : '-'}</td>
-            <td>${rels ? `[${rels.usedByTriggers.join(', ')}] (${rels.usedByTriggers.length})` : '-'}</td>
-            <td>${rels ? `[${rels.usedByVariables.join(', ')}] (${rels.usedByVariables.length})` : '-'}</td>
-            <td>${rels ? `[${rels.usesVariables.join(', ')}] (${rels.usesVariables.length})` : '-'}</td>
+            <td>${rels ? `[${rels.usedByTags.map(x=>x.id).join(', ')}] (${rels.usedByTags.length})` : '-'}</td>
+            <td>${rels ? `[${rels.usedByTriggers.map(x=>x.id).join(', ')}] (${rels.usedByTriggers.length})` : '-'}</td>
+            <td>${rels ? `[${rels.usedByVariables.map(x=>x.id).join(', ')}] (${rels.usedByVariables.length})` : '-'}</td>
+            <td>${rels ? `[${rels.usesVariables.map(x=>x.id).join(', ')}] (${rels.usesVariables.length})` : '-'}</td>
             <td>v${v.createdVersion || '?'} ${v.createdDate ? '<br><small>'+v.createdDate+'</small>' : ''}</td>
             <td>v${v.lastModifiedVersion || '?'} ${v.lastModifiedDate ? '<br><small>'+v.lastModifiedDate+'</small>' : ''}</td>
             <td>[${(v.modifiedVersionHistory || []).join(', ')}]</td>
             <td>${v.deletedVersion ? 'v'+v.deletedVersion + '<br><small>'+v.deletedDate+'</small>' : '-'}</td>
         `;
+        tr.style.cursor = 'pointer';
+        tr.onclick = () => openComponentPanel('variable', v);
         tbody.appendChild(tr);
     });
 }
@@ -697,14 +727,16 @@ function renderTriggersTable(allTriggers, latestTriggers) {
             <td>${t.id}</td>
             <td>${t.name}</td>
             <td><span style="padding: 4px 8px; border-radius: 4px; background: rgba(255,255,255,0.1); font-size: 0.85rem;">${t.type}</span></td>
-            <td>${rels ? `[${rels.firesTags.join(', ')}] (${rels.firesTags.length})` : '-'}</td>
-            <td>${rels ? `[${rels.blocksTags.join(', ')}] (${rels.blocksTags.length})` : '-'}</td>
-            <td>${rels ? `[${rels.variables.join(', ')}]` : '-'}</td>
+            <td>${rels ? `[${rels.firesTags.map(x=>x.id).join(', ')}] (${rels.firesTags.length})` : '-'}</td>
+            <td>${rels ? `[${rels.blocksTags.map(x=>x.id).join(', ')}] (${rels.blocksTags.length})` : '-'}</td>
+            <td>${rels ? `[${rels.variables.map(x=>x.id).join(', ')}]` : '-'}</td>
             <td>v${t.createdVersion || '?'} ${t.createdDate ? '<br><small>'+t.createdDate+'</small>' : ''}</td>
             <td>v${t.lastModifiedVersion || '?'} ${t.lastModifiedDate ? '<br><small>'+t.lastModifiedDate+'</small>' : ''}</td>
             <td>[${(t.modifiedVersionHistory || []).join(', ')}]</td>
             <td>${t.deletedVersion ? 'v'+t.deletedVersion + '<br><small>'+t.deletedDate+'</small>' : '-'}</td>
         `;
+        tr.style.cursor = 'pointer';
+        tr.onclick = () => openComponentPanel('trigger', t);
         tbody.appendChild(tr);
     });
 }
@@ -801,3 +833,154 @@ function renderChart() {
     });
 }
 
+// SIDE PANEL LOGIC
+let currentPanelComponent = null;
+let panelAccordionState = {
+    basic: true,
+    relationships: true,
+    api: true
+};
+
+function openComponentPanel(type, component) {
+    currentPanelComponent = component;
+    panelAccordionState = {
+        basic: true,
+        relationships: true,
+        api: true
+    };
+    document.getElementById('component-side-panel').classList.add('open');
+    document.getElementById('panel-title').textContent = component.name;
+    document.getElementById('panel-subtitle').textContent = `Type: ${type.toUpperCase()} | ID: ${component.id}`;
+
+    const versionsDiv = document.getElementById('panel-versions');
+    versionsDiv.innerHTML = '';
+
+    // Sort descending
+    const history = [...(component.modifiedVersionHistory || [])].sort((a,b) => parseInt(b) - parseInt(a));
+
+    if (history.length === 0) {
+        versionsDiv.innerHTML = '<span style="color: var(--text-muted); font-size: 0.85rem;">No history available</span>';
+        document.getElementById('panel-details').innerHTML = '';
+        return;
+    }
+
+    history.forEach(v => {
+        const pill = document.createElement('div');
+        pill.className = 'version-pill';
+        pill.textContent = `v${v}`;
+        pill.onclick = () => renderPanelVersion(type, component, v, pill);
+        versionsDiv.appendChild(pill);
+    });
+
+    // Automatically select the latest version
+    const firstPill = versionsDiv.firstElementChild;
+    if (firstPill) {
+        renderPanelVersion(type, component, history[0], firstPill);
+    }
+}
+
+function toggleAccordion(el, key) {
+    const parent = el.parentElement;
+    const isOpen = parent.classList.toggle('open');
+    if (key) {
+        panelAccordionState[key] = isOpen;
+    }
+}
+
+function renderPanelVersion(type, component, versionId, pillElement) {
+    // Update active pill
+    document.querySelectorAll('.version-pill').forEach(p => p.classList.remove('active'));
+    if (pillElement) pillElement.classList.add('active');
+
+    const detailsDiv = document.getElementById('panel-details');
+    const snap = component.versionSnapshots ? component.versionSnapshots[versionId] : null;
+
+    if (!snap) {
+        detailsDiv.innerHTML = '<p>Snapshot data missing.</p>';
+        return;
+    }
+
+    if (snap.deleted) {
+        detailsDiv.innerHTML = `
+            <div style="padding: 20px; background: rgba(239, 68, 68, 0.1); border: 1px solid #ef4444; border-radius: 8px; color: #fca5a5;">
+                <h4 style="margin: 0 0 8px 0;">Component Deleted</h4>
+                <p style="margin: 0; font-size: 0.9rem;">This component was deleted in version ${versionId}.</p>
+            </div>
+        `;
+        return;
+    }
+
+    let relHTML = '';
+    const renderRelList = (title, list) => {
+        if (!list || list.length === 0) return '';
+        const items = list.map(item => `<li><span style="color: var(--text-muted);">[${item.id}]</span> ${item.name}</li>`).join('');
+        return `
+            <div style="margin-bottom: 12px;">
+                <strong style="font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted);">${title} (${list.length})</strong>
+                <ul style="list-style: none; padding: 0; margin: 8px 0 0 0; font-size: 0.9rem; line-height: 1.5;">
+                    ${items}
+                </ul>
+            </div>
+        `;
+    };
+
+    if (type === 'tag') {
+        relHTML += renderRelList('Firing Triggers', snap.firingTriggers);
+        relHTML += renderRelList('Blocking Triggers', snap.blockingTriggers);
+        relHTML += renderRelList('Variables', snap.variables);
+    } else if (type === 'trigger') {
+        relHTML += renderRelList('Fires Tags', snap.firesTags);
+        relHTML += renderRelList('Blocks Tags', snap.blocksTags);
+        relHTML += renderRelList('Variables', snap.variables);
+    } else if (type === 'variable') {
+        relHTML += renderRelList('Used By Tags', snap.usedByTags);
+        relHTML += renderRelList('Used By Triggers', snap.usedByTriggers);
+        relHTML += renderRelList('Used By Variables', snap.usedByVariables);
+        relHTML += renderRelList('Uses Variables', snap.usesVariables);
+    }
+
+    if (!relHTML) {
+        relHTML = '<p style="color: var(--text-muted); font-size: 0.9rem; margin: 0;">No relationships found.</p>';
+    }
+
+    const apiJSON = snap.apiContent ? JSON.stringify(snap.apiContent, null, 2) : '{}';
+
+    detailsDiv.innerHTML = `
+        <div class="accordion ${panelAccordionState.basic ? 'open' : ''}">
+            <div class="accordion-header" onclick="toggleAccordion(this, 'basic')">
+                <span>Basic Info</span>
+                <span>▼</span>
+            </div>
+            <div class="accordion-content">
+                <div class="info-grid">
+                    <div class="info-label">Name</div>
+                    <div>${snap.name}</div>
+                    <div class="info-label">Type</div>
+                    <div>${snap.type}</div>
+                    <div class="info-label">ID</div>
+                    <div>${snap.id}</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="accordion ${panelAccordionState.relationships ? 'open' : ''}">
+            <div class="accordion-header" onclick="toggleAccordion(this, 'relationships')">
+                <span>Relationships</span>
+                <span>▼</span>
+            </div>
+            <div class="accordion-content">
+                ${relHTML}
+            </div>
+        </div>
+
+        <div class="accordion ${panelAccordionState.api ? 'open' : ''}">
+            <div class="accordion-header" onclick="toggleAccordion(this, 'api')">
+                <span>API JSON</span>
+                <span>▼</span>
+            </div>
+            <div class="accordion-content">
+                <pre class="json-view">${apiJSON}</pre>
+            </div>
+        </div>
+    `;
+}

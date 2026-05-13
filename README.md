@@ -52,10 +52,12 @@ The GTM Toolkit bridges the gap between the standard GTM interface and advanced 
 
 ### Bigger Features
 
- - Move Database into GCP for collaborative use (perhaps retain local use functionality)
- - Clicking on component in row or id listed in column opens the component modal to right (like in GTM UI)
- - This component modal will allow to view full history of component, clicking each different version and observing the JSON change for the element.
+ - Allow connection with GCP Database for collaborative use instead of local database. Should still be fast to access data. Firestore? BigQuery sync for analytics too.
  - Table usability features like sorting, filtering, searching.
  - Show tooltip of component if ID hovered over in component table.
+ - Clicking table component id opens up that specific component in the side panel.
  - Add graph to show when modifications/deletions/additions took place on Stats page
  - Show modifications/deletions/additions in the Version History table as well, with a bar graph aide in the cell if possible.
+ - Add Templates to Components view
+ - Add Folder to Component Basic Info
+ - Retrieve Custom HTML/JS content for tags and variables from API somehow
